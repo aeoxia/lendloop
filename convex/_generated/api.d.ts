@@ -15,6 +15,7 @@ import type * as lib_dates from "../lib/dates.js";
 import type * as lib_signing from "../lib/signing.js";
 import type * as lib_validation from "../lib/validation.js";
 import type * as loans from "../loans.js";
+import type * as seed from "../seed.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -32,6 +33,7 @@ declare const fullApi: ApiFromModules<{
   "lib/signing": typeof lib_signing;
   "lib/validation": typeof lib_validation;
   loans: typeof loans;
+  seed: typeof seed;
   tools: typeof tools;
   users: typeof users;
 }>;
