@@ -1,0 +1,322 @@
+{
+  "name": "LendLoop - Request notification",
+  "id": "lendloopNotify01",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop/request-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "6edff911-85b9-5e12-98f8-0ff6dadcaccd",
+      "name": "Request event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "bbb6bf45-04ca-572c-85fd-24b7a25360c3"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verifies the HMAC-SHA256 signature Convex puts on every event, over the raw request body.\n// The secret comes from the environment, never from this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.LENDLOOP_WEBHOOK_SIGNING_SECRET;\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'] || '';\nconst reject = (reason) => [{ json: { valid: false, reason } }];\n\nif (!secret) return reject('LENDLOOP_WEBHOOK_SIGNING_SECRET is not set');\nconst raw = item.binary && item.binary.data\n  ? (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8')\n  : JSON.stringify(item.json.body);\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(timestamp || '') || Math.abs(now - Number(timestamp)) > 300) return reject('stale or missing timestamp');\n\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex');\nconst a = Buffer.from(expected);\nconst b = Buffer.from(signature);\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return reject('bad signature');\n\nreturn [{ json: { valid: true, event: JSON.parse(raw) } }];\n"
+      },
+      "id": "fe212297-5f5a-5ae1-94a5-1dbbaabd4613",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2225ae7-5323-5ac3-959e-194d75ae3fc1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f9532af6-c8d7-53ed-9f1e-7615fa9fbd1f",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the message from the minimum the event carries: a first name, an address, the tool and\n// the dates. Nothing else leaves this node.\nconst e = $json.event;\nconst dates = `${e.startDate} to ${e.endDate}`;\nconst lines = {\n  requested: [`${e.actorFirstName} wants to borrow your ${e.toolName}`, `${e.actorFirstName} asked to borrow your ${e.toolName} for ${dates}. Approve or decline it in LendLoop.`],\n  approved: [`You can borrow the ${e.toolName}`, `Good news: ${e.actorFirstName} approved your request for the ${e.toolName} (${dates}). Their email is on the loan in LendLoop so you can arrange the handover.`],\n  declined: [`Your request for the ${e.toolName} was declined`, `Your request for the ${e.toolName} (${dates}) was declined. Other neighbours may have one to lend.`],\n  cancelled: [`A request for your ${e.toolName} was cancelled`, `${e.actorFirstName} cancelled their request or booking for your ${e.toolName} (${dates}).`],\n  owner_cancelled: [`Your booking of the ${e.toolName} was cancelled`, `${e.actorFirstName} had to cancel your booking of the ${e.toolName} for ${dates}. Other neighbours may have one to lend.`],\n  returned: [`Thanks for returning the ${e.toolName}`, `The ${e.toolName} is marked as returned. Thanks for looking after it.`],\n  listing_removed: [`The ${e.toolName} is no longer listed`, `The ${e.toolName} was removed from LendLoop, so your request or booking for ${dates} is cancelled. Other neighbours may have one to lend.`],\n};\nconst [subject, body] = lines[e.event] || [`Update on the ${e.toolName}`, `Your loan of the ${e.toolName} changed to ${e.event}.`];\nreturn [{\n  json: {\n    eventId: e.eventId,\n    channel: e.recipient.email ? 'email' : 'log',\n    to: e.recipient.email,\n    subject,\n    text: `Hi ${e.recipient.firstName},\\n\\n${body}\\n\\nLendLoop`,\n  },\n}];\n"
+      },
+      "id": "c1392498-067e-598b-8c11-ccb4220a1fef",
+      "name": "Compose message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock notifier: stands in for sending the message. It logs only the event id, the channel and\n// the subject, never the address or the text. Swap this node for a Send Email, Slack or\n// Discord node with an n8n credential; nothing upstream changes.\nconsole.log('[LendLoop notification]', JSON.stringify({ eventId: $json.eventId, channel: $json.channel, subject: $json.subject }));\nreturn [{ json: { ok: true, eventId: $json.eventId, channel: $json.channel, notifiedAt: new Date().toISOString() } }];\n"
+      },
+      "id": "95828103-2ce7-5770-9a27-fd218d7728d8",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, eventId: $json.eventId } }}",
+        "options": {}
+      },
+      "id": "d4a457e4-dcd2-5b65-8050-8e876a4133e8",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'invalid signature' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a5e3ab6e-b696-56b8-95bb-7dad19ffbd72",
+      "name": "Reject 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convex retries a notification it did not see acknowledged, and a signed request can be replayed\n// inside the five-minute window. Each event id is sent once: this node only looks, and\n// \"Remember event\" records the id after a successful send.\nconst seen = $getWorkflowStaticData('global').sentEvents || {};\nconst eventId = $json.event.eventId;\nreturn [{ json: { ...$json, duplicate: Boolean(seen[eventId]) } }];\n"
+      },
+      "id": "1b19686f-00d0-5c5b-941a-de20c628df0d",
+      "name": "Already sent?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b2d4b4fe-d966-5edc-b6dc-75273e0097be",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "59bc0450-69a8-5c1b-b032-3cd932469b37",
+      "name": "Duplicate event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, duplicate: true, eventId: $json.event.eventId } }}",
+        "options": {}
+      },
+      "id": "cf2f82bf-f67c-519e-a4df-059924fb21be",
+      "name": "Respond 200 (duplicate)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Records the event id once the notification went out, and forgets ids older than 30 days.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.sentEvents || {};\nconst now = Date.now();\nfor (const [id, at] of Object.entries(seen)) if (now - at > 30 * 86_400_000) delete seen[id];\nseen[$json.eventId] = now;\nstore.sentEvents = seen;\nreturn [{ json: $json }];\n"
+      },
+      "id": "47cb5616-b534-559c-bb42-cdeb2e516d7c",
+      "name": "Remember event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -60
+      ]
+    }
+  ],
+  "connections": {
+    "Request event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Already sent?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already sent?": {
+      "main": [
+        [
+          {
+            "node": "Duplicate event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate event?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (duplicate)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose message": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Remember event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember event": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloopErrors01",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
