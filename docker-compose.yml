@@ -1,0 +1,50 @@
+# n8n for LendLoop's automations. Before the first start:
+#   cp n8n/.env.example n8n/.env            # then fill the two LendLoop secrets
+#   openssl rand -hex 32 | tr -d '\n' > n8n/encryption_key
+#   docker compose up -d
+#   docker compose exec n8n n8n import:workflow --separate --input=/workflows
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.9
+    restart: unless-stopped
+    # Localhost only: until the owner account exists, anyone who can reach the editor can claim it.
+    ports:
+      - "127.0.0.1:5678:5678"
+    # The two LendLoop signing secrets live only in n8n/.env, never in workflow JSON.
+    env_file: n8n/.env
+    environment:
+      N8N_HOST: localhost
+      WEBHOOK_URL: http://localhost:5678/
+      GENERIC_TIMEZONE: UTC
+      # The encryption key comes from a Docker secret file, not the environment, so Code nodes
+      # (which can read the environment, below) can never see it.
+      N8N_ENCRYPTION_KEY_FILE: /run/secrets/n8n_encryption_key
+      # The Code nodes read the two LendLoop secrets from the environment and use Node's crypto.
+      # Trade-off: any Code node can read this container's environment, so nothing else secret
+      # is put in it.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # Mock notifications, reminders and the error handler log with console.log; this sends
+      # those lines to `docker compose logs n8n`.
+      CODE_ENABLE_STDOUT: "true"
+      # Failed runs are kept for inspection; successful runs are not stored (they carry names and
+      # addresses), and anything kept is pruned after 7 days.
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    secrets:
+      - n8n_encryption_key
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+
+secrets:
+  n8n_encryption_key:
+    file: ./n8n/encryption_key
+
+volumes:
+  n8n_data:
